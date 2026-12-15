@@ -226,7 +226,10 @@ const server = http.createServer(async (req, res) => {
         : 'echo "Crewdesk: this code is wrong or has expired. Get a new command from the dashboard."; exit 1\n');
     }
     const host = /^[A-Za-z0-9.:\[\]-]+$/.test(req.headers.host || "") ? req.headers.host : `localhost:${PORT}`;
-    const server = PUBLIC_URL || `http://${host}`;
+    // Behind Tailscale Funnel (or another HTTPS proxy on this machine) the address is https
+    const viaHttps = /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || "") &&
+      (req.headers["x-forwarded-proto"] === "https" || /\.ts\.net(:443)?$/i.test(host));
+    const server = PUBLIC_URL || `${viaHttps ? "https" : "http"}://${host.replace(/:443$/, "")}`;
     res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
     return res.end(m[2] ? joinPs1(server, env) : joinSh(server, env));
   }

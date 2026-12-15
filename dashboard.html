@@ -821,7 +821,7 @@ function openConnectDialog(mode, info, code) {
     ? "They open Claude Code in their repo. Their Claude joins the team by itself, fills in what they work on, and shows up under People."
     : `Start a new Claude Code session. It is connected as ${state.me.name}. Say "open the dashboard" any time.`;
   $("#inv-note").textContent = info.publicUrl
-    ? `Uses ${info.publicUrl}, which works from home and from the office on your Tailscale network.`
+    ? (/^https:\/\/[^/]+\.ts\.net$/.test(info.publicUrl) ? `Uses ${info.publicUrl}, which works from any network.` : `Uses ${info.publicUrl}, which works from home and from the office on your Tailscale network.`)
     : /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && info.lanUrl
       ? `Uses the office network address ${info.lanUrl}, which only works inside the office. Set up Tailscale for access from home.`
       : "";
