@@ -127,7 +127,7 @@ To sign in, ask your Claude to **open the dashboard**. It uses a one-time link t
 
 `setup.cmd` runs `windows\install.ps1` as administrator. Run it again any time, e.g. after updating the files. It replaces the old setup and keeps your data.
 
-- **Always on:** a scheduled task starts Crewdesk at boot, before anyone logs in, and restarts it 5 seconds after any stop. Sleep is turned off while the PC is plugged in.
+- **Always on:** a scheduled task starts Crewdesk at boot, before anyone logs in, and restarts it 5 seconds after any stop. On the charger, sleep and hibernate are off and closing a laptop lid does nothing; on battery, Windows sleeps as usual.
 - **Remote access:** with the public link, `https://<pc>.<tailnet>.ts.net` goes in every invite and works from any network. The first time, Tailscale may show a link to allow Funnel for this machine. With `-PrivateOnly`, the Tailscale address is used instead, and only Tailscale devices can connect. In the Tailscale app, enable **Run unattended**. In the admin console, enable **Disable key expiry** for the server PC.
 - **Firewall:** the port is opened for Private and Domain networks and for Tailscale devices only.
 - **Backups:** `backups\YYYY-MM-DD` every day at 03:00, keeping 30 days. Logs go to `logs\server.log`.

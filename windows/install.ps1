@@ -191,11 +191,15 @@ if ($public) {
   Write-Host "  Fix: Settings > Network & internet > your network > Network profile type: Private" -ForegroundColor Yellow
 }
 
-# 9. Keep the machine awake on power
-Step "Turning off sleep while plugged in"
+# 9. Keep the machine awake on the charger
+Step "Turning off sleep while on the charger"
 powercfg /change standby-timeout-ac 0
 powercfg /change hibernate-timeout-ac 0
-Say "Sleep and hibernate disabled on AC power. (Screen can still turn off.)"
+# Laptop: closing the lid while on the charger does nothing (the server keeps running)
+powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0 2>$null | Out-Null
+powercfg /setactive SCHEME_CURRENT 2>$null | Out-Null
+Say "On the charger: no sleep, no hibernate, and closing the lid does nothing. (Screen can still turn off.)"
+Say "On battery, Windows sleeps as usual."
 
 # 10. Start and check
 Step "Starting the server"
