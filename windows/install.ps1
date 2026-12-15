@@ -197,8 +197,8 @@ if ($tsExe) {
     -RemoteAddress 100.64.0.0/10 -Action Allow -Profile Any | Out-Null
   Say "Allowed from Tailscale devices (100.64.0.0/10), for access from home."
 }
-$public = Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq "Public" }
-if ($public) {
+$publicNets = Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq "Public" }
+if ($publicNets) {
   Write-Host "  WARNING: this network is set to Public, so other computers cannot connect." -ForegroundColor Yellow
   Write-Host "  Fix: Settings > Network & internet > your network > Network profile type: Private" -ForegroundColor Yellow
 }
