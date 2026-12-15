@@ -1,0 +1,26 @@
+{
+  "name": "crewdesk",
+  "version": "1.0.0",
+  "description": "Self-hosted ticket desk for teams using Claude Code: describe a problem, Claude routes it to the right developer, you approve, and their Claude fixes it.",
+  "main": "server.js",
+  "bin": {
+    "crewdesk-mcp": "mcp.js"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "ai-agents",
+    "ticketing",
+    "issue-tracker",
+    "self-hosted"
+  ],
+  "author": "Akash Pandey",
+  "license": "MIT"
+}
