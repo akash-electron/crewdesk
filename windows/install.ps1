@@ -23,6 +23,18 @@ $App = Split-Path -Parent $PSScriptRoot          # folder that holds server.js
 $ServerTask = "Crewdesk"
 $BackupTask = "CrewdeskBackup"
 
+# Everything shown here is also saved to logs\setup.log
+New-Item -ItemType Directory -Force (Join-Path $App "logs") | Out-Null
+try { Start-Transcript -Path (Join-Path $App "logs\setup.log") -Force | Out-Null } catch {}
+trap {
+  Write-Host ""
+  Write-Host "SETUP FAILED: $($_.Exception.Message)" -ForegroundColor Red
+  Write-Host "  Take a photo of this screen, or run windows\doctor.cmd and send a photo of that." -ForegroundColor Red
+  Write-Host "  Full log: $App\logs\setup.log" -ForegroundColor Red
+  try { Stop-Transcript | Out-Null } catch {}
+  break
+}
+
 function Say($text) { Write-Host "  $text" }
 function Step($text) { Write-Host ""; Write-Host "> $text" -ForegroundColor Cyan }
 
@@ -155,7 +167,7 @@ Say $runner
 
 # 6. Scheduled task: start at boot as SYSTEM, never time out
 Step "Creating the startup task '$ServerTask'"
-$action = New-ScheduledTaskAction -Execute $runner -WorkingDirectory $App
+$action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$runner`"" -WorkingDirectory $App
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
@@ -193,26 +205,47 @@ if ($public) {
 
 # 9. Keep the machine awake, on the charger and on battery
 Step "Turning off sleep (on the charger and on battery)"
-powercfg /change standby-timeout-ac 0
-powercfg /change hibernate-timeout-ac 0
-powercfg /change standby-timeout-dc 0
-powercfg /change hibernate-timeout-dc 0
-# Laptop: closing the lid does nothing (the server keeps running)
-powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0 2>$null | Out-Null
-powercfg /setdcvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0 2>$null | Out-Null
-powercfg /setactive SCHEME_CURRENT 2>$null | Out-Null
+# Run through cmd so a warning from powercfg (say, a PC with no lid or battery) can never stop setup
+$powerOk = $true
+foreach ($p in @(
+  "/change standby-timeout-ac 0", "/change hibernate-timeout-ac 0",
+  "/change standby-timeout-dc 0", "/change hibernate-timeout-dc 0",
+  "/setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0",
+  "/setdcvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0",
+  "/setactive SCHEME_CURRENT")) {
+  cmd /c "powercfg $p >nul 2>&1"
+  if ($LASTEXITCODE -ne 0) { $powerOk = $false }
+}
+if (-not $powerOk) { Write-Host "  Some power settings don't apply to this PC (for example no lid or battery); that's fine." -ForegroundColor Yellow }
 Say "No sleep, no hibernate, and closing the lid does nothing, on the charger and on battery."
 Say "(Screen can still turn off. At critical battery Windows still shuts down, to protect the battery.)"
 
 # 10. Start and check
 Step "Starting the server"
-Start-ScheduledTask -TaskName $ServerTask
-$ok = $false
-for ($i = 0; $i -lt 15 -and -not $ok; $i++) {
-  Start-Sleep -Seconds 1
-  try { Invoke-WebRequest -UseBasicParsing -Uri "http://localhost:$Port/" -TimeoutSec 2 | Out-Null; $ok = $true } catch {}
+function Wait-Server($seconds) {
+  for ($i = 0; $i -lt $seconds; $i++) {
+    Start-Sleep -Seconds 1
+    try { Invoke-WebRequest -UseBasicParsing -Uri "http://localhost:$Port/" -TimeoutSec 2 | Out-Null; return $true } catch {}
+  }
+  return $false
 }
-if (-not $ok) { throw "The server did not start. See $App\logs\server.log" }
+Start-ScheduledTask -TaskName $ServerTask
+$ok = Wait-Server 20
+if (-not $ok) {
+  $info = Get-ScheduledTaskInfo -TaskName $ServerTask -ErrorAction SilentlyContinue
+  Write-Host "  The startup task did not start the server (task state: $((Get-ScheduledTask -TaskName $ServerTask).State), last result: $($info.LastTaskResult))." -ForegroundColor Yellow
+  $log = Join-Path $App "logs\server.log"
+  if (Test-Path $log) { Write-Host "  Last lines of server.log:" -ForegroundColor Yellow; Get-Content $log -Tail 15 | ForEach-Object { Write-Host "    $_" } }
+  Say "Starting it directly for now..."
+  Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$runner`"" -WorkingDirectory $App -WindowStyle Hidden
+  $ok = Wait-Server 15
+  if ($ok) { Write-Host "  Running now, but it may not start by itself after a restart. Send a photo of the lines above." -ForegroundColor Yellow }
+}
+if (-not $ok) {
+  $log = Join-Path $App "logs\server.log"
+  if (Test-Path $log) { Get-Content $log -Tail 20 | ForEach-Object { Write-Host "    $_" } }
+  throw "The server did not start."
+}
 
 $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
   Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" -and $_.InterfaceAlias -notmatch "vEthernet|VirtualBox|VMware|WSL|Loopback|Bluetooth" } |
@@ -245,3 +278,5 @@ if ($tsExe) {
 } else {
   Say "Tip: reserve this IP in your router (DHCP reservation) so the address never changes."
 }
+
+try { Stop-Transcript | Out-Null } catch {}

@@ -39,7 +39,17 @@ Ticket status: `Needs approval → Approved → In progress → Done` (or `Rejec
 
 ## Quick start
 
-### Windows server (recommended for teams): double-click
+### Windows server (recommended for teams): one line
+
+On the PC that will stay on, open **PowerShell** and run:
+
+```powershell
+irm https://raw.githubusercontent.com/akash-electron/crewdesk/main/windows/get.ps1 | iex
+```
+
+It asks for administrator permission, downloads Crewdesk into `C:\crewdesk`, and runs setup. Run the same line again to update: your tickets and team are kept.
+
+Or by hand:
 
 1. Download this repo (**Code → Download ZIP**) onto the PC that will stay on, and unzip it, e.g. to `C:\crewdesk`.
 2. Double-click **`setup.cmd`** and click **Yes** when Windows asks for permission.
@@ -131,6 +141,7 @@ To sign in, ask your Claude to **open the dashboard**. It uses a one-time link t
 - **Remote access:** with the public link, `https://<pc>.<tailnet>.ts.net` goes in every invite and works from any network. The first time, Tailscale may show a link to allow Funnel for this machine. With `-PrivateOnly`, the Tailscale address is used instead, and only Tailscale devices can connect. In the Tailscale app, enable **Run unattended**. In the admin console, enable **Disable key expiry** for the server PC.
 - **Firewall:** the port is opened for Private and Domain networks and for Tailscale devices only.
 - **Backups:** `backups\YYYY-MM-DD` every day at 03:00, keeping 30 days. Logs go to `logs\server.log`.
+- **Something wrong?** Double-click `windows\doctor.cmd`: one screen showing Node, the startup task, whether the server answers, the last log lines, and Funnel.
 - **Remove:** `windows\uninstall.ps1`. It keeps your data.
 
 Options: `-Port 4000`, `-OwnerName "Your Name"`, `-PublicUrl http://name:4000`, `-Public`, `-PrivateOnly`, `-NoTailscale`.
