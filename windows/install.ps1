@@ -7,13 +7,15 @@
 #  - turns off sleep while on power
 # Safe to run again: it replaces the old setup (use it after updating the files).
 #
-# Run in an Administrator PowerShell, from the project folder:
+# Easiest: double-click setup.cmd in the project folder.
+# Or, in an Administrator PowerShell from the project folder:
 #   powershell -ExecutionPolicy Bypass -File .\windows\install.ps1
 # Optional: -Port 4000
-#           -PublicUrl http://name:4000   the address developers use from anywhere.
-#                                         If Tailscale is installed it is detected automatically.
+#           -PublicUrl http://name:4000   the address developers use from anywhere (Tailscale is detected automatically)
+#           -OwnerName "Your Name"        the owner's name on first setup (asked if not given)
+#           -NoTailscale                  don't offer to install Tailscale
 
-param([int]$Port = 4000, [string]$PublicUrl = "")
+param([int]$Port = 4000, [string]$PublicUrl = "", [string]$OwnerName = "", [switch]$NoTailscale)
 $ErrorActionPreference = "Stop"
 
 $App = Split-Path -Parent $PSScriptRoot          # folder that holds server.js
@@ -25,10 +27,28 @@ function Step($text) { Write-Host ""; Write-Host "> $text" -ForegroundColor Cyan
 
 if (-not (Test-Path (Join-Path $App "server.js"))) { throw "server.js not found in $App. Keep the windows folder inside the project folder." }
 
-# 1. Node.js
+function Refresh-Path {
+  $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+}
+function Winget-Install($id, $label) {
+  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    throw "$label is not installed and winget is not available to install it. Install $label yourself, then run this again."
+  }
+  Say "Installing $label (this can take a minute)..."
+  winget install --exact --id $id --silent --accept-package-agreements --accept-source-agreements | Out-Host
+  Refresh-Path
+}
+
+# 1. Node.js (installed automatically if missing)
 Step "Checking Node.js"
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-if (-not $nodeCmd) { throw "Node.js is not installed. Install the LTS version from https://nodejs.org, then run this again." }
+if (-not $nodeCmd -and (Test-Path "C:\Program Files\nodejs\node.exe")) { Refresh-Path; $nodeCmd = Get-Command node -ErrorAction SilentlyContinue }
+if (-not $nodeCmd) {
+  Winget-Install "OpenJS.NodeJS.LTS" "Node.js"
+  $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+  if (-not $nodeCmd -and (Test-Path "C:\Program Files\nodejs\node.exe")) { $nodeCmd = Get-Command "C:\Program Files\nodejs\node.exe" }
+  if (-not $nodeCmd) { throw "Node.js could not be installed. Install the LTS version from https://nodejs.org, then run this again." }
+}
 $node = $nodeCmd.Source
 $ver = (& $node -v).Trim()
 if ([int]($ver.TrimStart("v").Split(".")[0]) -lt 20) { throw "Node $ver is too old. Install Node 20 or newer from https://nodejs.org." }
@@ -48,10 +68,39 @@ Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinu
   ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 1
 
-# 3. Remote access (home and office): detect Tailscale
+# 3. Owner name (first setup only)
+$devsFile = Join-Path $App "developers.json"
+if (-not (Test-Path $devsFile) -and -not $OwnerName) {
+  Step "Setting up the owner"
+  $OwnerName = Read-Host "  Your name, shown as the owner [$env:USERNAME]"
+  if (-not $OwnerName) { $OwnerName = $env:USERNAME }
+}
+$OwnerName = ($OwnerName -replace '[^A-Za-z0-9 ._-]', '').Trim()
+
+# 4. Remote access (home and office): Tailscale
 Step "Checking remote access (Tailscale)"
-$ts = Get-Command tailscale -ErrorAction SilentlyContinue
-$tsExe = if ($ts) { $ts.Source } elseif (Test-Path "C:\Program Files\Tailscale\tailscale.exe") { "C:\Program Files\Tailscale\tailscale.exe" } else { $null }
+function Find-Tailscale {
+  $ts = Get-Command tailscale -ErrorAction SilentlyContinue
+  if ($ts) { return $ts.Source }
+  if (Test-Path "C:\Program Files\Tailscale\tailscale.exe") { return "C:\Program Files\Tailscale\tailscale.exe" }
+  return $null
+}
+$tsExe = Find-Tailscale
+if (-not $tsExe -and -not $PublicUrl -and -not $NoTailscale) {
+  $answer = Read-Host "  Install Tailscale so your team can connect from home as well as the office? [Y/n]"
+  if ($answer -notmatch '^(n|no)$') {
+    Winget-Install "Tailscale.Tailscale" "Tailscale"
+    $tsExe = Find-Tailscale
+  }
+}
+if ($tsExe -and -not $PublicUrl) {
+  $state = $null
+  try { $state = (& $tsExe status --json | ConvertFrom-Json).BackendState } catch {}
+  if ($state -ne "Running") {
+    Say "Sign in to Tailscale: open the link shown below in a browser (use the account your team will share)..."
+    & $tsExe up --unattended | Out-Host
+  }
+}
 if (-not $PublicUrl -and $tsExe) {
   try {
     $status = & $tsExe status --json | ConvertFrom-Json
@@ -66,7 +115,7 @@ else {
   Write-Host "  For access from home: install Tailscale (https://tailscale.com/download), sign in, run this again." -ForegroundColor Yellow
 }
 
-# 4. Runner: keeps the server alive, restarting it 5 seconds after any stop
+# 5. Runner: keeps the server alive, restarting it 5 seconds after any stop
 Step "Writing the runner"
 $runner = Join-Path $PSScriptRoot "run-server.cmd"
 $runnerText = @"
@@ -75,6 +124,7 @@ rem Created by install.ps1. Keeps Crewdesk running.
 cd /d "$App"
 set PORT=$Port
 set PUBLIC_URL=$PublicUrl
+set OWNER_NAME=$OwnerName
 :loop
 echo [%date% %time%] starting server >> logs\server.log
 "$node" server.js >> logs\server.log 2>&1
@@ -85,7 +135,7 @@ goto loop
 Set-Content -Path $runner -Value $runnerText -Encoding ASCII
 Say $runner
 
-# 5. Scheduled task: start at boot as SYSTEM, never time out
+# 6. Scheduled task: start at boot as SYSTEM, never time out
 Step "Creating the startup task '$ServerTask'"
 $action = New-ScheduledTaskAction -Execute $runner -WorkingDirectory $App
 $trigger = New-ScheduledTaskTrigger -AtStartup
@@ -96,7 +146,7 @@ Register-ScheduledTask -TaskName $ServerTask -Action $action -Trigger $trigger -
   -Description "Crewdesk for the team (port $Port). Folder: $App" | Out-Null
 Say "Starts at every boot, restarts itself if it stops."
 
-# 6. Daily backup task
+# 7. Daily backup task
 Step "Creating the daily backup task '$BackupTask'"
 $backup = Join-Path $PSScriptRoot "backup.ps1"
 $bAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$backup`""
@@ -106,7 +156,7 @@ Register-ScheduledTask -TaskName $BackupTask -Action $bAction -Trigger $bTrigger
   -Description "Daily backup of Crewdesk data. Folder: $App\backups" | Out-Null
 Say "Every day at 03:00 into $App\backups (keeps 30 days)."
 
-# 7. Firewall: office network, plus Tailscale if present
+# 8. Firewall: office network, plus Tailscale if present
 Step "Opening port $Port for the local network"
 Get-NetFirewallRule -DisplayName "Crewdesk*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName "Crewdesk (TCP $Port)" -Direction Inbound -Protocol TCP -LocalPort $Port `
@@ -123,13 +173,13 @@ if ($public) {
   Write-Host "  Fix: Settings > Network & internet > your network > Network profile type: Private" -ForegroundColor Yellow
 }
 
-# 8. Keep the machine awake on power
+# 9. Keep the machine awake on power
 Step "Turning off sleep while plugged in"
 powercfg /change standby-timeout-ac 0
 powercfg /change hibernate-timeout-ac 0
 Say "Sleep and hibernate disabled on AC power. (Screen can still turn off.)"
 
-# 9. Start and check
+# 10. Start and check
 Step "Starting the server"
 Start-ScheduledTask -TaskName $ServerTask
 $ok = $false
@@ -143,15 +193,22 @@ $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
   Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" -and $_.InterfaceAlias -notmatch "vEthernet|VirtualBox|VMware|WSL|Loopback|Bluetooth" } |
   Sort-Object InterfaceMetric | Select-Object -First 1 -ExpandProperty IPAddress
 $team = Get-Content (Join-Path $App "team.json") -Raw | ConvertFrom-Json
+$owner = (Get-Content $devsFile -Raw | ConvertFrom-Json) | Where-Object { $_.role -eq "owner" -or $_.role -eq "admin" } | Select-Object -First 1
+$url = if ($PublicUrl) { $PublicUrl } elseif ($ip) { "http://${ip}:$Port" } else { "http://localhost:$Port" }
 
 Write-Host ""
 Write-Host "Crewdesk is running." -ForegroundColor Green
-Say "On this machine:   http://localhost:$Port"
-if ($ip) { Say "Office network:    http://${ip}:$Port" }
-if ($PublicUrl) { Say "From anywhere:     $PublicUrl  (Tailscale)" }
+Say "Dashboard:         $url"
+if ($PublicUrl -and $ip) { Say "Office network:    http://${ip}:$Port" }
+Say "Owner:             $($owner.name)"
+Say "Owner token:       $($owner.token)"
 Say "Team join code:    $($team.joinCode)"
-Say "Owner token:       in $App\developers.json"
 Say "Logs:              $App\logs\server.log"
+Write-Host ""
+Write-Host "Next:" -ForegroundColor Cyan
+Say "1. On your own computer, open $url and sign in with the owner token above."
+Say "2. Click 'Connect my Claude' and run the one line it shows."
+Say "3. Click 'Invite developers' and send your team the one line it shows."
 Write-Host ""
 if ($tsExe) {
   Say "Tailscale tips: in the Tailscale admin page, turn on 'Disable key expiry' for this machine,"

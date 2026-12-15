@@ -68,6 +68,40 @@ function lanAddress() {
 const loginCodes = new Map(); // code -> { dev, exp }
 const LOGIN_CODE_MS = 2 * 60 * 1000;
 
+// One-line connect scripts served at /join/<secret>. Values are hex codes and a checked URL, so they are safe to embed.
+function joinSh(server, [key, value]) {
+  return `#!/bin/sh
+# Crewdesk: connects this computer's Claude Code to the team server.
+set -e
+SERVER='${server}'
+DIR="$HOME/.crewdesk"
+command -v node >/dev/null 2>&1 || { echo "Crewdesk: Node.js 20 or newer is needed. Install it from https://nodejs.org and run this again."; exit 1; }
+command -v claude >/dev/null 2>&1 || { echo "Crewdesk: Claude Code is needed: npm install -g @anthropic-ai/claude-code"; exit 1; }
+mkdir -p "$DIR"
+curl -fsSL "$SERVER/mcp.js" -o "$DIR/mcp.js"
+claude mcp remove crewdesk -s user >/dev/null 2>&1 || true
+claude mcp add crewdesk --scope user -e "CREWDESK_SERVER=$SERVER" -e "${key}=${value}" -- node "$DIR/mcp.js" >/dev/null
+echo "Crewdesk: connected. Start a new Claude Code session and say: open the dashboard"
+`;
+}
+function joinPs1(server, [key, value]) {
+  return `# Crewdesk: connects this computer's Claude Code to the team server.
+$Server = '${server}'
+$Dir = Join-Path $HOME ".crewdesk"
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+  Write-Host "Crewdesk: Node.js 20 or newer is needed. Install it with: winget install OpenJS.NodeJS.LTS  then run this again." -ForegroundColor Yellow
+} elseif (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
+  Write-Host "Crewdesk: Claude Code is needed: npm install -g @anthropic-ai/claude-code" -ForegroundColor Yellow
+} else {
+  New-Item -ItemType Directory -Force $Dir | Out-Null
+  Invoke-WebRequest -UseBasicParsing -Uri "$Server/mcp.js" -OutFile (Join-Path $Dir "mcp.js")
+  claude mcp remove crewdesk -s user *> $null
+  claude mcp add crewdesk --scope user -e "CREWDESK_SERVER=$Server" -e "${key}=${value}" '--' node (Join-Path $Dir "mcp.js") | Out-Null
+  Write-Host "Crewdesk: connected. Start a new Claude Code session and say: open the dashboard" -ForegroundColor Green
+}
+`;
+}
+
 const clip = (v, n = 100) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
 function addProject(dev, project) {
   dev.projects ||= [];
@@ -158,6 +192,35 @@ const server = http.createServer(async (req, res) => {
     return res.end(fs.readFileSync(path.join(__dirname, "mcp.js")));
   }
 
+  // GET /join/<secret>      -> shell script (macOS / Linux):  curl -fsSL http://SERVER/join/<secret> | sh
+  // GET /join/<secret>.ps1  -> PowerShell (Windows):          irm http://SERVER/join/<secret>.ps1 | iex
+  // <secret> is the team join code (developers join), or a one-time code from "Connect my Claude"
+  // (connects as that person with their token; works once, for 2 minutes).
+  if (req.method === "GET" && parts[0] === "join" && parts[1] && !parts[2]) {
+    const ip = req.socket.remoteAddress;
+    const m = parts[1].match(/^([a-f0-9]{6,64})(\.ps1)?$/);
+    if (joinBlocked(ip)) return send(res, 429, { error: "Too many wrong codes. Try again in 15 minutes." });
+    let env = null;
+    if (m && sameSecret(m[1], team.joinCode)) env = ["CREWDESK_JOIN_CODE", team.joinCode];
+    else if (m && loginCodes.has(m[1])) {
+      const e = loginCodes.get(m[1]);
+      loginCodes.delete(m[1]); // single use
+      const dev = Date.now() < e.exp ? DEVS.find((d) => d.id === e.dev) : null;
+      if (dev) env = ["CREWDESK_TOKEN", dev.token];
+    }
+    if (!env) {
+      joinFailed(ip);
+      res.writeHead(403, { "Content-Type": "text/plain" });
+      return res.end(m && m[2]
+        ? 'Write-Host "Crewdesk: this code is wrong or has expired. Get a new command from the dashboard." -ForegroundColor Red\n'
+        : 'echo "Crewdesk: this code is wrong or has expired. Get a new command from the dashboard."; exit 1\n');
+    }
+    const host = /^[A-Za-z0-9.:\[\]-]+$/.test(req.headers.host || "") ? req.headers.host : `localhost:${PORT}`;
+    const server = PUBLIC_URL || `http://${host}`;
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(m[2] ? joinPs1(server, env) : joinSh(server, env));
+  }
+
   // POST /register {joinCode, gitName, gitEmail, osUser, host, project}
   // A developer's Claude joins the team by itself. Same git email = same developer.
   if (req.method === "POST" && url.pathname === "/register") {
@@ -208,7 +271,8 @@ const server = http.createServer(async (req, res) => {
     for (const [c, e] of loginCodes) if (Date.now() > e.exp) loginCodes.delete(c);
     const code = crypto.randomBytes(16).toString("hex");
     loginCodes.set(code, { dev: me.id, exp: Date.now() + LOGIN_CODE_MS });
-    return send(res, 200, { code, expiresInSeconds: LOGIN_CODE_MS / 1000 });
+    const ip = lanAddress();
+    return send(res, 200, { code, expiresInSeconds: LOGIN_CODE_MS / 1000, publicUrl: PUBLIC_URL, lanUrl: ip ? `http://${ip}:${PORT}` : null });
   }
 
   // POST /me/profile {owns: [...]}  (a developer's Claude fills this in from their repo)

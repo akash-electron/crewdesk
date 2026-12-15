@@ -37,53 +37,52 @@ Ticket status: `Needs approval → Approved → In progress → Done` (or `Rejec
 
 ## Quick start
 
-### 1. Start the server (owner)
+### Windows server (recommended for teams): double-click
+
+1. Download this repo (**Code → Download ZIP**) onto the PC that will stay on, and unzip it, e.g. to `C:\crewdesk`.
+2. Double-click **`setup.cmd`** and click **Yes** when Windows asks for permission.
+
+Setup does the rest:
+- installs **Node.js** if it's missing,
+- offers to install **[Tailscale](https://tailscale.com)**, so your team can connect from home as well as the office, and shows a sign-in link,
+- asks for your name (you become the owner),
+- starts Crewdesk at boot, restarts it if it stops, backs it up daily, and opens the firewall,
+- prints the **dashboard address** and your **owner token**.
+
+On first setup it may stop at the Tailscale sign-in. Sign in, and it carries on.
+
+### macOS / Linux
 
 ```bash
-git clone https://github.com/akash-electron/crewdesk.git
-cd crewdesk
-node server.js
+git clone https://github.com/akash-electron/crewdesk.git && cd crewdesk
+OWNER_NAME="Your Name" node server.js
 ```
 
-On first start it creates `developers.json`, with you as the owner, and `team.json`, with a team join code. It prints both:
+It prints the dashboard address, the team join code and your owner token. `PORT` changes the port (default 4000).
 
-```
-Crewdesk on http://localhost:4000
-Team join code: 3f9a1c07e2
-Owner token: 9c1e…   (saved in developers.json)
-```
+### Connect Claude: one line per computer
 
-Set `OWNER_NAME="Your Name"` before the first start to choose the owner's display name. `PORT` changes the port (default 4000).
+Open the dashboard, sign in with the owner token, then:
 
-### 2. Connect your Claude (owner)
+- **Connect my Claude** gives you a one-line command for your own computer. It connects as you, works once and expires in 2 minutes.
+- **Invite developers** gives your team a one-line command containing the join code.
 
 ```bash
-claude mcp add crewdesk --scope user \
-  -e CREWDESK_SERVER=http://localhost:4000 \
-  -e CREWDESK_TOKEN=<owner token> \
-  -- node /path/to/crewdesk/mcp.js
+# macOS / Linux
+curl -fsSL http://SERVER:4000/join/<code> | sh
+```
+```powershell
+# Windows (PowerShell)
+irm http://SERVER:4000/join/<code>.ps1 | iex
 ```
 
-Start a new Claude Code session and say **"open the dashboard"**. Claude opens it in your browser, already signed in.
+The line downloads the Crewdesk bridge and connects Claude Code. When a developer opens Claude Code, their Claude joins the team with their git name and email, saves its own token in `~/.crewdesk/credentials.json`, and reads their repo to fill in the areas they own.
 
-### 3. Invite developers
+Each computer needs **Node.js 20+** and **Claude Code**. For access from home, it also needs **Tailscale**, signed in to the same team.
 
-On the dashboard, click **Invite developers**. It shows the join code and two copy-ready commands, for macOS/Linux and for Windows:
+After that, just say **"open the dashboard"** to your Claude. It opens already signed in.
 
-```bash
-mkdir -p ~/.crewdesk && curl -fsSL http://SERVER:4000/mcp.js -o ~/.crewdesk/mcp.js
-claude mcp add crewdesk --scope user \
-  -e CREWDESK_SERVER=http://SERVER:4000 \
-  -e CREWDESK_JOIN_CODE=<join code> \
-  -- node ~/.crewdesk/mcp.js
-```
-
-When a developer opens Claude Code, their Claude:
-1. joins the team with the code, using the developer's git name and email,
-2. saves its own private token in `~/.crewdesk/credentials.json`,
-3. reads their repo and fills in the areas they own.
-
-### 4. Use it
+### Use it
 
 **Owner:** tell your Claude what's wrong or what you want:
 > The login button does nothing on Safari.
@@ -122,23 +121,17 @@ To sign in, ask your Claude to **open the dashboard**. It uses a one-time link t
 | `get_my_approved_work` | Tickets ready for this developer |
 | `start_ticket`, `comment_ticket`, `attach_markdown`, `complete_ticket` | Do the work and report back |
 
-## Run it 24x7 on Windows, reachable from home and office
+## The Windows server in detail
 
-1. Install **Node.js LTS** and **[Tailscale](https://tailscale.com/download)** on the always-on PC and sign in to Tailscale.
-   In the Tailscale app, enable **Run unattended**. In the admin console, enable **Disable key expiry** for that PC.
-2. Copy the folder to the PC (e.g. `C:\crewdesk`) and run this in an **Administrator PowerShell**:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\windows\install.ps1
-   ```
-   This:
-   - finds the PC's Tailscale address,
-   - starts Crewdesk at boot, before anyone logs in, and restarts it if it stops,
-   - backs up the data daily (30 days kept),
-   - opens the firewall for the office network and Tailscale only,
-   - turns off sleep.
-3. Developers install Tailscale and join your tailnet. The invite commands then use the Tailscale address, which works from home and from the office.
+`setup.cmd` runs `windows\install.ps1` as administrator. Run it again any time, e.g. after updating the files. It replaces the old setup and keeps your data.
 
-To update, copy the new files over and run `install.ps1` again. To remove, run `windows\uninstall.ps1`. Both keep your data.
+- **Always on:** a scheduled task starts Crewdesk at boot, before anyone logs in, and restarts it 5 seconds after any stop. Sleep is turned off while the PC is plugged in.
+- **Remote access:** if Tailscale is installed, its address is used in every invite, so it works from home and the office. In the Tailscale app, enable **Run unattended**. In the admin console, enable **Disable key expiry** for the server PC.
+- **Firewall:** the port is opened for Private and Domain networks and for Tailscale devices only.
+- **Backups:** `backups\YYYY-MM-DD` every day at 03:00, keeping 30 days. Logs go to `logs\server.log`.
+- **Remove:** `windows\uninstall.ps1`. It keeps your data.
+
+Options: `-Port 4000`, `-OwnerName "Your Name"`, `-PublicUrl http://name:4000`, `-NoTailscale`.
 
 ## Security
 
@@ -154,7 +147,7 @@ To update, copy the new files over and run `install.ps1` again. To remove, run `
 |---|---|---|
 | `PORT` | server | Port to listen on (default `4000`) |
 | `OWNER_NAME` | server | Owner's display name on first start |
-| `PUBLIC_URL` | server | Address shown in invites (set by the Windows installer when Tailscale is found) |
+| `PUBLIC_URL` | server | Address used in invites and connect commands (set by the Windows installer when Tailscale is found) |
 | `CREWDESK_SERVER` | mcp.js | Server address |
 | `CREWDESK_TOKEN` | mcp.js | Use this token (the owner) |
 | `CREWDESK_JOIN_CODE` | mcp.js | Join the team on first connect (developers) |

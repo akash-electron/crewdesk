@@ -313,19 +313,18 @@ dialog::backdrop { background: rgba(28, 27, 25, .28); animation: fadebg .2s; }
   </form>
 </dialog>
 
-<!-- Invite developers (owner) -->
+<!-- Invite developers (owner) / Connect my Claude (anyone) -->
 <dialog id="inv">
-  <div class="dlg-head"><h2>Invite developers</h2><button type="button" class="btn quiet" data-close>Close</button></div>
+  <div class="dlg-head"><h2 id="inv-title">Invite developers</h2><button type="button" class="btn quiet" data-close>Close</button></div>
   <div class="dlg-body">
-    <div><span class="muted" style="font-size:12px">Team join code</span><div class="code-big" id="inv-code">…</div></div>
-    <div class="tabs"><span class="label">Developer's computer</span><button type="button" class="on" data-os="unix">macOS / Linux</button><button type="button" data-os="win">Windows</button></div>
+    <div id="inv-codebox"><span class="muted" style="font-size:12px">Team join code</span><div class="code-big" id="inv-code">…</div></div>
+    <div class="tabs"><span class="label" id="inv-for">Developer's computer</span><button type="button" class="on" data-os="unix">macOS / Linux</button><button type="button" data-os="win">Windows</button></div>
     <ol class="steps">
-      <li><p id="inv-s1">In a terminal, download the bridge:</p><div class="cmd"><pre id="inv-c1"></pre><button class="btn" data-copy="inv-c1">Copy</button></div></li>
-      <li><p>Connect their Claude Code:</p><div class="cmd"><pre id="inv-c2"></pre><button class="btn" data-copy="inv-c2">Copy</button></div></li>
-      <li><p>They open Claude Code in their repo. Their Claude joins the team by itself, fills in what they work on, and shows up under People.</p></li>
+      <li><p id="inv-s1">Run this in a terminal:</p><div class="cmd"><pre id="inv-c1"></pre><button class="btn" data-copy="inv-c1">Copy</button></div></li>
+      <li><p id="inv-s2"></p></li>
     </ol>
     <p class="note" id="inv-note"></p>
-    <p class="note">Anyone with this code can join and read tickets. Share it only with your team.</p>
+    <p class="note" id="inv-warn"></p>
   </div>
 </dialog>
 
@@ -532,6 +531,7 @@ function renderSide() {
       <div class="side-label">People · ${state.devs.filter((d) => sessionsOf(d.id).length).length} online</div>
       ${state.devs.map(personHTML).join("")}
       ${isOwnerMe() ? `<button class="btn invite-btn" id="invite-btn">Invite developers</button>` : ""}
+      <button class="btn invite-btn quiet" id="connect-btn">Connect my Claude</button>
     </div>`;
 }
 
@@ -787,39 +787,55 @@ ntForm.addEventListener("submit", async (e) => {
 });
 $("#new-btn").addEventListener("click", openNew);
 
-/* ---------- Invite ---------- */
+/* ---------- Invite / Connect my Claude ---------- */
+// One line per computer: it downloads the bridge and connects Claude Code (see /join on the server).
 const inv = $("#inv");
 let invite = null, inviteOS = /Win/.test(navigator.platform) ? "win" : "unix";
+function serverFor(info) {
+  const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  return info.publicUrl || (local && info.lanUrl ? info.lanUrl : location.origin);
+}
 function showInviteOS(os) {
   inviteOS = os;
   inv.querySelectorAll("[data-os]").forEach((b) => b.classList.toggle("on", b.dataset.os === os));
   if (!invite) return;
   const { server, code } = invite;
-  if (os === "win") {
-    $("#inv-s1").textContent = "In PowerShell, download the bridge:";
-    $("#inv-c1").textContent = `mkdir -Force $HOME\\.crewdesk | Out-Null; curl.exe -fsSL ${server}/mcp.js -o $HOME\\.crewdesk\\mcp.js`;
-    $("#inv-c2").textContent = `claude mcp add crewdesk --scope user -e CREWDESK_SERVER=${server} -e CREWDESK_JOIN_CODE=${code} '--' node "$HOME\\.crewdesk\\mcp.js"`;
-  } else {
-    $("#inv-s1").textContent = "In a terminal, download the bridge:";
-    $("#inv-c1").textContent = `mkdir -p ~/.crewdesk && curl -fsSL ${server}/mcp.js -o ~/.crewdesk/mcp.js`;
-    $("#inv-c2").textContent = `claude mcp add crewdesk --scope user -e CREWDESK_SERVER=${server} -e CREWDESK_JOIN_CODE=${code} -- node ~/.crewdesk/mcp.js`;
-  }
+  $("#inv-s1").textContent = os === "win" ? "Run this in PowerShell:" : "Run this in a terminal:";
+  $("#inv-c1").textContent = os === "win" ? `irm ${server}/join/${code}.ps1 | iex` : `curl -fsSL ${server}/join/${code} | sh`;
+}
+function openConnectDialog(mode, info, code) {
+  const server = serverFor(info);
+  invite = { server, code };
+  const isInvite = mode === "invite";
+  $("#inv-title").textContent = isInvite ? "Invite developers" : "Connect my Claude";
+  $("#inv-codebox").hidden = !isInvite;
+  $("#inv-code").textContent = code;
+  $("#inv-for").textContent = isInvite ? "Developer's computer" : "Your computer";
+  $("#inv-s2").textContent = isInvite
+    ? "They open Claude Code in their repo. Their Claude joins the team by itself, fills in what they work on, and shows up under People."
+    : `Start a new Claude Code session. It is connected as ${state.me.name}. Say "open the dashboard" any time.`;
+  $("#inv-note").textContent = info.publicUrl
+    ? `Uses ${info.publicUrl}, which works from home and from the office on your Tailscale network.`
+    : /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && info.lanUrl
+      ? `Uses the office network address ${info.lanUrl}, which only works inside the office. Set up Tailscale for access from home.`
+      : "";
+  $("#inv-warn").textContent = isInvite
+    ? "Anyone with this code can join and read tickets. Share it only with your team."
+    : "This command works once, within 2 minutes. It connects as you, so don't share it.";
+  showInviteOS(inviteOS);
+  if (!inv.open) inv.showModal();
 }
 $("#side").addEventListener("click", async (e) => {
-  if (!e.target.closest("#invite-btn")) return;
+  const btn = e.target.closest("#invite-btn, #connect-btn");
+  if (!btn) return;
   try {
-    const t = await api("GET", "/team");
-    const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-    const server = t.publicUrl || (local && t.lanUrl ? t.lanUrl : location.origin);
-    $("#inv-code").textContent = t.joinCode;
-    invite = { server, code: t.joinCode };
-    showInviteOS(inviteOS);
-    $("#inv-note").textContent = t.publicUrl
-      ? `Using the remote address ${t.publicUrl}. It works from home and from the office for anyone on your Tailscale network.`
-      : local && t.lanUrl
-        ? `Using this computer's office network address (${t.lanUrl}), which only works inside the office. For access from home, set up Tailscale (see the readme).`
-        : "";
-    inv.showModal();
+    if (btn.id === "invite-btn") {
+      const t = await api("GET", "/team");
+      openConnectDialog("invite", t, t.joinCode);
+    } else {
+      const l = await api("POST", "/login-link");
+      openConnectDialog("connect", l, l.code);
+    }
   } catch (err) { toast(err.message, true); }
 });
 inv.addEventListener("click", async (e) => {
