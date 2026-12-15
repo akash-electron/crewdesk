@@ -284,6 +284,23 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, publicDev(me));
   }
 
+  // POST /developers/:id/role {role: "owner" | "developer"}  (owner only)
+  // Make a teammate an owner, or back to a developer. There is always at least one owner.
+  if (req.method === "POST" && parts[0] === "developers" && parts[1] && parts[2] === "role") {
+    if (!isOwner(me)) return send(res, 403, { error: "Only an owner can change roles" });
+    const b = await readBody(req);
+    const role = b && b.role;
+    if (role !== "owner" && role !== "developer") return send(res, 400, { error: "role must be owner or developer" });
+    const d = DEVS.find((x) => x.id === parts[1]);
+    if (!d) return send(res, 404, { error: "No such person" });
+    if (isOwner(d) && role === "developer" && DEVS.filter(isOwner).length === 1)
+      return send(res, 409, { error: "There must be at least one owner. Make someone else an owner first." });
+    d.role = role;
+    saveDevs();
+    console.log(`${me.name} made ${d.name} ${role === "owner" ? "an owner" : "a developer"}`);
+    return send(res, 200, publicDev(d));
+  }
+
   // GET /team  (owner only): the join code to invite developers
   if (req.method === "GET" && url.pathname === "/team") {
     if (!isOwner(me)) return send(res, 403, { error: "Only the owner can see the join code" });

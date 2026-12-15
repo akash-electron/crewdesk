@@ -86,6 +86,9 @@ textarea { resize: vertical; line-height: 1.55; }
 @keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(46, 118, 71, .4); } 70%, 100% { box-shadow: 0 0 0 5px rgba(46, 118, 71, 0); } }
 .sess { overflow-wrap: anywhere; margin: 5px 0 4px 14px; padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); font-size: 12px; line-height: 1.45; color: var(--ink-2); animation: fade .25s var(--ease); }
 .sess b { font-weight: 500; color: var(--ink); }
+.role-btn { display: block; margin: 3px 0 0 14px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.role-btn:hover { color: var(--ink); text-decoration-color: currentColor; }
+.role-btn.confirm { color: var(--red); text-decoration-color: currentColor; }
 .invite-btn { width: calc(100% - 16px); margin: 8px 8px 0; justify-content: center; }
 .steps { margin: 0; padding-left: 18px; display: grid; gap: 14px; }
 .steps li::marker { color: var(--muted); font: 12px var(--mono); }
@@ -510,6 +513,9 @@ function personHTML(d) {
   return `<div class="person"><div class="p-name"><span class="pdot ${ss.length ? "on" : ""}"></span>${esc(d.name)}<span class="you">${esc(d.role)}${d.id === state.me.id ? " · you" : ""}</span></div>
     ${sess || `<small>${last ? `Claude last seen ${ago(last.lastSeen)}` : "Claude not connected"}</small>`}
     <small>${(d.owns || []).length ? esc(d.owns.join(", ")) : (d.role === "developer" ? "Areas not set yet" : "")}</small>
+    ${isOwnerMe() && d.id !== state.me.id
+      ? `<button class="role-btn" data-role-id="${esc(d.id)}" data-role="${d.role === "developer" ? "owner" : "developer"}">${d.role === "developer" ? "Make owner" : "Make developer"}</button>`
+      : ""}
     ${(d.projects || []).length ? `<small>Projects: ${esc(d.projects.join(", "))}</small>` : ""}</div>`;
 }
 
@@ -825,6 +831,28 @@ function openConnectDialog(mode, info, code) {
   showInviteOS(inviteOS);
   if (!inv.open) inv.showModal();
 }
+// Make owner / Make developer: first click asks to confirm, second click (within 4 s) applies
+let roleConfirm = null;
+$("#side").addEventListener("click", async (e) => {
+  const rb = e.target.closest("[data-role-id]");
+  if (!rb) return;
+  const id = rb.dataset.roleId, role = rb.dataset.role, name = devName(id);
+  if (!roleConfirm || roleConfirm.id !== id || Date.now() > roleConfirm.until) {
+    roleConfirm = { id, until: Date.now() + 4000 };
+    const live = document.querySelector(`[data-role-id="${CSS.escape(id)}"]`) || rb;
+    live.textContent = role === "owner" ? `Make ${name} an owner? Click again` : `Make ${name} a developer? Click again`;
+    live.classList.add("confirm");
+    setTimeout(() => { if (roleConfirm && roleConfirm.id === id && Date.now() > roleConfirm.until) { roleConfirm = null; renderSide(); } }, 4100);
+    return;
+  }
+  roleConfirm = null;
+  try {
+    await api("POST", `/developers/${encodeURIComponent(id)}/role`, { role });
+    state.devs = await api("GET", "/developers"); state.raw = "";
+    renderAll(); renderAssignees();
+    toast(role === "owner" ? `${name} is now an owner. Their Claude gets owner instructions in its next session.` : `${name} is now a developer`);
+  } catch (err) { toast(err.message, true); renderSide(); }
+});
 $("#side").addEventListener("click", async (e) => {
   const btn = e.target.closest("#invite-btn, #connect-btn");
   if (!btn) return;

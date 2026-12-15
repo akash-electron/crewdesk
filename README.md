@@ -35,6 +35,8 @@ There are two roles:
 
 Ticket status: `Needs approval → Approved → In progress → Done` (or `Rejected`).
 
+**More than one owner:** invite the person like any developer. When they appear under **People**, click **Make owner** next to their name. Owners have equal rights, and there is always at least one owner. A promoted person's Claude gets the owner instructions in its next session.
+
 ## Quick start
 
 ### Windows server (recommended for teams): double-click
