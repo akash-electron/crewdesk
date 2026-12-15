@@ -10,7 +10,7 @@ Describe a problem in plain words. Your Claude turns it into a ticket and routes
 - **See who is working.** The dashboard shows whose Claude is online, on which computer and project, and the last thing it did.
 - **Markdown everywhere.** Write tickets in Markdown, or drop `.md` specs onto a ticket. Developers' Claudes read them before fixing.
 - **Zero dependencies.** Plain Node.js 20+. Three files: `server.js`, `mcp.js`, `dashboard.html`.
-- **Runs anywhere.** A laptop, an office PC that's always on (a Windows installer is included), or a server. Works from home and the office over [Tailscale](https://tailscale.com).
+- **Runs anywhere.** A laptop, an office PC that's always on (a Windows installer is included), or a server. Reachable from anywhere through a public https link ([Tailscale Funnel](https://tailscale.com/kb/1223/funnel)): only the server needs Tailscale.
 
 ## How it works
 
@@ -46,7 +46,7 @@ Ticket status: `Needs approval → Approved → In progress → Done` (or `Rejec
 
 Setup does the rest:
 - installs **Node.js** if it's missing,
-- offers to install **[Tailscale](https://tailscale.com)**, so your team can connect from home as well as the office, and shows a sign-in link,
+- offers to install **[Tailscale](https://tailscale.com)** on the server only, shows a sign-in link, and offers a **public https link** (Funnel), so teammates connect from any network without installing anything,
 - asks for your name (you become the owner),
 - starts Crewdesk at boot, restarts it if it stops, backs it up daily, and opens the firewall,
 - prints the **dashboard address** and your **owner token**.
@@ -80,7 +80,7 @@ irm http://SERVER:4000/join/<code>.ps1 | iex
 
 The line downloads the Crewdesk bridge and connects Claude Code. When a developer opens Claude Code, their Claude joins the team with their git name and email, saves its own token in `~/.crewdesk/credentials.json`, and reads their repo to fill in the areas they own.
 
-Each computer needs **Node.js 20+** and **Claude Code**. For access from home, it also needs **Tailscale**, signed in to the same team.
+Each computer needs **Node.js 20+** and **Claude Code**. With the public link nothing else is needed. Without it (`-PrivateOnly`), each computer also needs **Tailscale**, signed in to the same team.
 
 After that, just say **"open the dashboard"** to your Claude. It opens already signed in.
 
@@ -128,16 +128,16 @@ To sign in, ask your Claude to **open the dashboard**. It uses a one-time link t
 `setup.cmd` runs `windows\install.ps1` as administrator. Run it again any time, e.g. after updating the files. It replaces the old setup and keeps your data.
 
 - **Always on:** a scheduled task starts Crewdesk at boot, before anyone logs in, and restarts it 5 seconds after any stop. Sleep is turned off while the PC is plugged in.
-- **Remote access:** if Tailscale is installed, its address is used in every invite, so it works from home and the office. In the Tailscale app, enable **Run unattended**. In the admin console, enable **Disable key expiry** for the server PC.
+- **Remote access:** with the public link, `https://<pc>.<tailnet>.ts.net` goes in every invite and works from any network. The first time, Tailscale may show a link to allow Funnel for this machine. With `-PrivateOnly`, the Tailscale address is used instead, and only Tailscale devices can connect. In the Tailscale app, enable **Run unattended**. In the admin console, enable **Disable key expiry** for the server PC.
 - **Firewall:** the port is opened for Private and Domain networks and for Tailscale devices only.
 - **Backups:** `backups\YYYY-MM-DD` every day at 03:00, keeping 30 days. Logs go to `logs\server.log`.
 - **Remove:** `windows\uninstall.ps1`. It keeps your data.
 
-Options: `-Port 4000`, `-OwnerName "Your Name"`, `-PublicUrl http://name:4000`, `-NoTailscale`.
+Options: `-Port 4000`, `-OwnerName "Your Name"`, `-PublicUrl http://name:4000`, `-Public`, `-PrivateOnly`, `-NoTailscale`.
 
 ## Security
 
-- **Keep it off the public internet.** It's built for a private network: your LAN or Tailscale. Traffic is plain HTTP, so on any other network put it behind HTTPS.
+- **On the public internet, only behind HTTPS.** The public link (Tailscale Funnel) is HTTPS. Anyone can open the page, but nothing works without a token or the join code. Wrong join codes are limited to 10 per address every 15 minutes. Never expose port 4000 directly: it's plain HTTP.
 - **The join code lets anyone who has it join and read tickets.** Share it only with your team. After 10 wrong codes, that address is blocked for 15 minutes.
 - **A developer is matched by git email.** Anyone who has the join code and a teammate's email can sign in as that teammate. It's meant for trusted teams.
 - **Keep the three data files private and backed up:** `developers.json` (tokens), `team.json` (join code) and `data.json` (tickets). They are git-ignored.

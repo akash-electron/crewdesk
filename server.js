@@ -48,6 +48,16 @@ function joinBlocked(ip) {
   if (Date.now() > f.until) { joinFails.delete(ip); return false; }
   return f.count >= 10;
 }
+// The caller's address. Behind Tailscale Funnel every request arrives from this machine (loopback),
+// so there the real address is the last X-Forwarded-For entry, which the proxy itself appends.
+function clientIp(req) {
+  const a = req.socket.remoteAddress || "";
+  if (/^(127\.|::1$|::ffff:127\.)/.test(a)) {
+    const fwd = String(req.headers["x-forwarded-for"] || "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (fwd.length) return fwd[fwd.length - 1];
+  }
+  return a;
+}
 function joinFailed(ip) {
   const f = joinFails.get(ip);
   if (!f || Date.now() > f.until) joinFails.set(ip, { count: 1, until: Date.now() + 15 * 60 * 1000 });
@@ -197,7 +207,7 @@ const server = http.createServer(async (req, res) => {
   // <secret> is the team join code (developers join), or a one-time code from "Connect my Claude"
   // (connects as that person with their token; works once, for 2 minutes).
   if (req.method === "GET" && parts[0] === "join" && parts[1] && !parts[2]) {
-    const ip = req.socket.remoteAddress;
+    const ip = clientIp(req);
     const m = parts[1].match(/^([a-f0-9]{6,64})(\.ps1)?$/);
     if (joinBlocked(ip)) return send(res, 429, { error: "Too many wrong codes. Try again in 15 minutes." });
     let env = null;
@@ -226,7 +236,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "POST" && url.pathname === "/register") {
     const b = await readBody(req);
     if (!b) return send(res, 413, { error: "Request too large" });
-    const ip = req.socket.remoteAddress;
+    const ip = clientIp(req);
     if (joinBlocked(ip)) return send(res, 429, { error: "Too many wrong join codes. Try again in 15 minutes." });
     if (!sameSecret(b.joinCode, team.joinCode)) {
       joinFailed(ip);

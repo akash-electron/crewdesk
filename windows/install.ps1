@@ -14,8 +14,9 @@
 #           -PublicUrl http://name:4000   the address developers use from anywhere (Tailscale is detected automatically)
 #           -OwnerName "Your Name"        the owner's name on first setup (asked if not given)
 #           -NoTailscale                  don't offer to install Tailscale
+#           -Public / -PrivateOnly        public https link for anyone (Tailscale Funnel), or Tailscale devices only (asked if not given)
 
-param([int]$Port = 4000, [string]$PublicUrl = "", [string]$OwnerName = "", [switch]$NoTailscale)
+param([int]$Port = 4000, [string]$PublicUrl = "", [string]$OwnerName = "", [switch]$NoTailscale, [switch]$Public, [switch]$PrivateOnly)
 $ErrorActionPreference = "Stop"
 
 $App = Split-Path -Parent $PSScriptRoot          # folder that holds server.js
@@ -87,7 +88,7 @@ function Find-Tailscale {
 }
 $tsExe = Find-Tailscale
 if (-not $tsExe -and -not $PublicUrl -and -not $NoTailscale) {
-  $answer = Read-Host "  Install Tailscale so your team can connect from home as well as the office? [Y/n]"
+  $answer = Read-Host "  Install Tailscale so your team can reach this server from anywhere? (only this server needs it) [Y/n]"
   if ($answer -notmatch '^(n|no)$') {
     Winget-Install "Tailscale.Tailscale" "Tailscale"
     $tsExe = Find-Tailscale
@@ -101,12 +102,29 @@ if ($tsExe -and -not $PublicUrl) {
     & $tsExe up --unattended | Out-Host
   }
 }
+$funnel = $false
 if (-not $PublicUrl -and $tsExe) {
   try {
     $status = & $tsExe status --json | ConvertFrom-Json
     $dns = "$($status.Self.DNSName)".TrimEnd(".")
-    if ($dns) { $PublicUrl = "http://${dns}:$Port" }
-    elseif ($status.Self.TailscaleIPs) { $PublicUrl = "http://$($status.Self.TailscaleIPs[0]):$Port" }
+    # Public link (Tailscale Funnel): https://<this-pc>.<tailnet>.ts.net works from any browser,
+    # and nobody else has to install Tailscale. Everything still needs a token or the join code.
+    $wantPublic = $Public
+    if ($dns -and -not $Public -and -not $PrivateOnly) {
+      Say "Public link: anyone can open the address, but only people with a token or the join code get in."
+      $answer = Read-Host "  Give Crewdesk a public https link so nobody else needs Tailscale? [Y/n]"
+      $wantPublic = $answer -notmatch '^(n|no)$'
+    }
+    if ($dns -and $wantPublic) {
+      Say "Turning on Tailscale Funnel. If it shows a link, open it, allow Funnel for this machine, and it carries on..."
+      & $tsExe funnel --bg $Port | Out-Host
+      if ($LASTEXITCODE -eq 0) { $PublicUrl = "https://$dns"; $funnel = $true }
+      else { Write-Host "  Funnel did not turn on; using the Tailscale-only address instead." -ForegroundColor Yellow }
+    }
+    if (-not $PublicUrl) {
+      if ($dns) { $PublicUrl = "http://${dns}:$Port" }
+      elseif ($status.Self.TailscaleIPs) { $PublicUrl = "http://$($status.Self.TailscaleIPs[0]):$Port" }
+    }
   } catch { Say "Tailscale is installed but not signed in. Open Tailscale, sign in, then run this again." }
 }
 if ($PublicUrl) { Say "Remote address: $PublicUrl" }
@@ -210,6 +228,10 @@ Say "1. On your own computer, open $url and sign in with the owner token above."
 Say "2. Click 'Connect my Claude' and run the one line it shows."
 Say "3. Click 'Invite developers' and send your team the one line it shows."
 Write-Host ""
+if ($funnel) {
+  Say "Public link is on: works from any browser or network, no Tailscale needed on other computers."
+  Say "Keep the owner token secret, and send the invite line only to your team."
+}
 if ($tsExe) {
   Say "Tailscale tips: in the Tailscale admin page, turn on 'Disable key expiry' for this machine,"
   Say "and in the Tailscale app enable 'Run unattended', so it stays connected without anyone logged in."
